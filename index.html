@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Snake — Arcade</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <main class="game-shell">
+
+    <!-- ── Header ─────────────────────────────────────────── -->
+    <header class="game-header">
+      <div class="header-left">
+        <p class="eyebrow">// Classic Arcade</p>
+        <h1>SNAKE</h1>
+        <p class="header-tagline">Eat. Grow. Survive. Don't look back.</p>
+      </div>
+
+      <!-- Speed meter -->
+      <div class="speed-indicator" id="speedIndicator" aria-label="Speed level">
+        <span class="speed-label">Speed</span>
+        <div class="speed-bar" id="speedBar">
+          <div class="speed-pip" data-pip="1"></div>
+          <div class="speed-pip" data-pip="2"></div>
+          <div class="speed-pip" data-pip="3"></div>
+          <div class="speed-pip" data-pip="4"></div>
+          <div class="speed-pip" data-pip="5"></div>
+          <div class="speed-pip" data-pip="6"></div>
+          <div class="speed-pip" data-pip="7"></div>
+          <div class="speed-pip" data-pip="8"></div>
+        </div>
+      </div>
+    </header>
+
+    <!-- ── Score Panel ─────────────────────────────────────── -->
+    <section class="score-panel" aria-label="Game status">
+      <div class="score-card">
+        <span class="score-card-label">Score</span>
+        <span class="score-card-value score-main" id="score">0</span>
+      </div>
+      <div class="score-card">
+        <span class="score-card-label">Best</span>
+        <span class="score-card-value" id="highScore">0</span>
+      </div>
+      <div class="score-card">
+        <span class="score-card-label">Status</span>
+        <span class="status-badge" id="statusBadge" data-status="ready">READY</span>
+      </div>
+    </section>
+
+    <!-- ── Game Area ───────────────────────────────────────── -->
+    <section class="game-area" aria-label="Snake game">
+
+      <!-- Board -->
+      <div class="board-wrap">
+        <div class="board-frame">
+          <div class="game-board" id="board" role="grid" aria-label="Snake board" tabindex="0"></div>
+
+          <!-- Food burst particle -->
+          <div id="foodBurst" aria-hidden="true"></div>
+
+          <!-- Overlay (start / pause / game-over) -->
+          <div class="overlay" id="overlay" role="dialog" aria-modal="true" aria-labelledby="overlayTitle">
+            <h2 class="overlay-title" id="overlayTitle">SNAKE</h2>
+            <p class="overlay-body" id="overlayBody">
+              Eat the food. Grow longer.<br>Don't hit the walls or yourself.<br><br>
+              <span class="kbd">↑ ↓ ← →</span> or <span class="kbd">WASD</span> to move &nbsp;·&nbsp;
+              <span class="kbd">Space</span> to pause
+            </p>
+            <button class="overlay-btn" id="overlayBtn" type="button">Start Game</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Controls -->
+      <div class="controls" role="group" aria-label="Game controls">
+        <button class="ctrl-btn primary" type="button" id="startBtn">Start</button>
+        <button class="ctrl-btn" type="button" id="pauseBtn" disabled>Pause</button>
+        <button class="ctrl-btn" type="button" id="restartBtn" disabled>Restart</button>
+      </div>
+
+      <!-- Mobile D-Pad -->
+      <div class="mobile-controls" aria-label="Touch controls">
+        <button class="dpad-btn move-up"    type="button" data-direction="up"    aria-label="Up">▲</button>
+        <button class="dpad-btn move-left"  type="button" data-direction="left"  aria-label="Left">◀</button>
+        <button class="dpad-btn move-right" type="button" data-direction="right" aria-label="Right">▶</button>
+        <button class="dpad-btn move-down"  type="button" data-direction="down"  aria-label="Down">▼</button>
+      </div>
+
+      <p class="help">
+        Arrow keys / WASD to move &nbsp;·&nbsp; Space to pause &nbsp;·&nbsp; Enter to start
+      </p>
+    </section>
+
+  </main>
+
+  <footer>
+    <p>&copy; 2026 shahriarevan.com &nbsp;|&nbsp; All Rights Reserved</p>
+  </footer>
+
+  <script src="logic.js"></script>
+  <script src="script.js"></script>
+
+  <!-- Speed pip updater (reads score, updates pips) -->
+  <script>
+    (function () {
+      const BASE = 180, MIN = 60, STEP = 5, PIPS = 8;
+      const bar = document.getElementById("speedBar");
+      const pips = bar ? bar.querySelectorAll(".speed-pip") : [];
+
+      function updatePips(score) {
+        const current  = Math.max(MIN, BASE - score * STEP);
+        const range    = BASE - MIN;
+        const elapsed  = BASE - current;
+        const fraction = elapsed / range; // 0..1
+        const lit      = Math.round(fraction * PIPS);
+
+        pips.forEach((pip, i) => {
+          const active = i < lit;
+          pip.classList.toggle("active", active);
+          pip.classList.toggle("hot",    active && i >= PIPS - 3);
+        });
+      }
+
+      // Poll score element for changes
+      const scoreEl = document.getElementById("score");
+      if (scoreEl && typeof MutationObserver !== "undefined") {
+        new MutationObserver(() => updatePips(parseInt(scoreEl.textContent || "0", 10)))
+          .observe(scoreEl, { childList: true, subtree: true, characterData: true });
+      }
+
+      updatePips(0);
+    })();
+  </script>
+
+</body>
+</html>
