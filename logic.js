@@ -1,173 +1,126 @@
-(function (root, factory) {
-  const logic = factory();
-
-  if (typeof module === "object" && module.exports) {
-    module.exports = logic;
-  }
-
-  root.SnakeGameLogic = logic;
+/* Rules for Snake. No page access, so it can be tested on its own. */
+(function (root, make) {
+  const api = make();
+  if (typeof module === "object" && module.exports) module.exports = api;
+  root.SnakeLogic = api;
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
-  const DEFAULT_GRID_SIZE = 20;
-  const DIRECTIONS = {
-    up: { name: "up", x: 0, y: -1 },
-    down: { name: "down", x: 0, y: 1 },
-    left: { name: "left", x: -1, y: 0 },
-    right: { name: "right", x: 1, y: 0 },
+  "use strict";
+  const DIR = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+  const FRUIT = {
+    mango: { points: 10, grow: 1 },
+    jackfruit: { points: 50, grow: 3, life: 42 },
+    chilli: { points: 15, grow: 1, life: 55, effect: "hot", lasts: 45 },
+    coconut: { points: 10, grow: 1, life: 55, effect: "cool", lasts: 40 },
+    lime: { points: 10, grow: -4, life: 55 },
   };
+  const MODES = { garden: { wrap: false }, river: { wrap: true }, bamboo: { wrap: false, maze: true }, rush: { wrap: true, seconds: 60 } };
+  const LEVEL_FRUIT = 8;
+  const at = (p, x, y) => p[0] === x && p[1] === y;
 
-  function createSeededRandom(seed) {
-    let state = Math.floor(seed || 1) % 2147483647;
-    if (state <= 0) state += 2147483646;
-    return function random() {
-      state = (state * 16807) % 2147483647;
-      return (state - 1) / 2147483646;
-    };
-  }
-
-  function clonePosition(position) {
-    return { x: position.x, y: position.y };
-  }
-
-  function clonePositions(positions) {
-    return positions.map(clonePosition);
-  }
-
-  function positionKey(position) {
-    return `${position.x},${position.y}`;
-  }
-
-  function positionsMatch(first, second) {
-    return first.x === second.x && first.y === second.y;
-  }
-
-  function normalizeDirection(direction) {
-    if (typeof direction === "string") {
-      return DIRECTIONS[direction.toLowerCase()] || null;
+  /* Fences are described on a 20 x 15 field and turned sideways for a tall one. */
+  const MAPS = [
+    [[4, 3, 5, 1], [11, 3, 5, 1], [4, 11, 5, 1], [11, 11, 5, 1]],
+    [[5, 2, 1, 5], [14, 2, 1, 5], [5, 9, 1, 4], [14, 9, 1, 4], [9, 4, 2, 1], [9, 10, 2, 1]],
+    [[3, 4, 6, 1], [3, 4, 1, 3], [11, 10, 6, 1], [16, 8, 1, 3], [12, 3, 4, 1], [4, 11, 4, 1]],
+    [[3, 2, 1, 4], [7, 9, 1, 4], [7, 2, 1, 4], [12, 9, 1, 4], [12, 2, 1, 4], [16, 9, 1, 4], [3, 9, 1, 4], [16, 2, 1, 4]],
+  ];
+  function fences(level, w, h, keep) {
+    const out = [], tall = h > w;
+    for (const [x, y, a, b] of MAPS[(level - 1) % MAPS.length]) for (let i = 0; i < a; i++) for (let j = 0; j < b; j++) {
+      const c = tall ? [y + j, x + i] : [x + i, y + j];
+      if (!keep.some((k) => at(k, c[0], c[1]))) out.push(c);
     }
-    if (!direction) return null;
-    return Object.values(DIRECTIONS).find((item) => item.x === direction.x && item.y === direction.y) || null;
+    return out;
   }
-
-  function isOpposite(first, second) {
-    return first.x + second.x === 0 && first.y + second.y === 0;
+  function runway(s, dir, n) {
+    const [x, y] = s[0], out = [];
+    for (let i = 1; i <= n; i++) out.push([x + dir[0] * i, y + dir[1] * i], [x + dir[0] * i + dir[1], y + dir[1] * i + dir[0]]);
+    return out;
   }
-
-  function getNextHead(snake, direction) {
-    const head = snake[0];
-    return { x: head.x + direction.x, y: head.y + direction.y };
+  function create(mode, w, h, random) {
+    const y = h >> 1, x = (w >> 1) - 3, m = MODES[mode] || MODES.garden;
+    const s = { mode, w, h, wrap: m.wrap, snake: [[x, y], [x - 1, y], [x - 2, y], [x - 3, y]], dir: "right", queue: [], grow: 0, score: 0, eaten: 0, level: 1, walls: [], food: [], effect: null, left: m.seconds || 0, combo: 0, since: 99, dead: "", ticks: 0, tail: null, events: [] };
+    if (m.maze) s.walls = fences(1, w, h, [...s.snake, ...runway(s.snake, DIR.right, 5)]);
+    addFood(s, "mango", random || Math.random);
+    return s;
   }
-
-  function isOutOfBounds(position, gridSize) {
-    return position.x < 0 || position.y < 0 || position.x >= gridSize || position.y >= gridSize;
+  const blocked = (s, x, y) => s.walls.some((p) => at(p, x, y)) || s.snake.some((p) => at(p, x, y)) || s.food.some((f) => f.x === x && f.y === y);
+  function addFood(s, kind, random) {
+    const free = [];
+    for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) if (!blocked(s, x, y)) free.push([x, y]);
+    if (!free.length) return false;
+    const [x, y] = free[Math.min(free.length - 1, Math.floor(random() * free.length))];
+    s.food.push({ kind, x, y, life: FRUIT[kind].life || 0 });
+    return true;
   }
-
-  function isCollision(position, snake) {
-    return snake.some((part) => positionsMatch(position, part));
+  function turn(s, name) {
+    if (!DIR[name] || s.dead || s.queue.length > 1) return false;
+    const last = s.queue.length ? s.queue[s.queue.length - 1] : s.dir;
+    if (last === name || (DIR[last][0] + DIR[name][0] === 0 && DIR[last][1] + DIR[name][1] === 0)) return false;
+    s.queue.push(name);
+    return true;
   }
-
-  function createInitialSnake(gridSize) {
-    const startX = Math.floor(gridSize / 2);
-    const startY = Math.floor(gridSize / 2);
-    return [
-      { x: startX, y: startY },
-      { x: startX - 1, y: startY },
-      { x: startX - 2, y: startY },
-    ];
-  }
-
-  function spawnFood(snake, gridSize, random) {
-    const occupied = new Set(snake.map(positionKey));
-    const available = [];
-    const roll = random || Math.random;
-
-    for (let y = 0; y < gridSize; y += 1) {
-      for (let x = 0; x < gridSize; x += 1) {
-        const position = { x, y };
-        if (!occupied.has(positionKey(position))) available.push(position);
+  function step(s, random) {
+    random = random || Math.random;
+    s.events = [];
+    if (s.dead) return s;
+    if (s.queue.length) s.dir = s.queue.shift();
+    s.ticks++; s.since++;
+    let [x, y] = s.snake[0];
+    x += DIR[s.dir][0]; y += DIR[s.dir][1];
+    if (s.wrap) { x = (x + s.w) % s.w; y = (y + s.h) % s.h; }
+    if (x < 0 || y < 0 || x >= s.w || y >= s.h) { s.dead = "edge"; return s; }
+    if (s.walls.some((p) => at(p, x, y))) { s.dead = "fence"; return s; }
+    const f = s.food.find((q) => q.x === x && q.y === y);
+    if (f) { const k = FRUIT[f.kind]; s.grow += k.grow; }
+    const body = s.grow > 0 ? s.snake : s.snake.slice(0, -1);
+    if (body.some((p) => at(p, x, y))) { s.dead = "self"; return s; }
+    s.tail = s.snake[s.snake.length - 1];
+    s.snake = [[x, y], ...body];
+    if (s.grow > 0) s.grow--;
+    while (s.grow < 0) { if (s.snake.length > 4) s.tail = s.snake.pop(); s.grow++; }
+    if (s.effect && --s.effect.left <= 0) s.effect = null;
+    s.food = s.food.filter((q) => q !== f && (!q.life || --q.life > 0));
+    if (f) {
+      const k = FRUIT[f.kind];
+      s.combo = s.since <= 22 ? Math.min(5, s.combo + 1) : 1; s.since = 0;
+      const got = k.points * s.combo * (s.effect && s.effect.kind === "hot" ? 2 : 1);
+      s.score += got; s.eaten++;
+      if (k.effect) s.effect = { kind: k.effect, left: k.lasts, of: k.lasts };
+      s.events.push({ type: "eat", kind: f.kind, x, y, points: got, combo: s.combo });
+      if (f.kind === "mango") {
+        if (s.eaten % 4 === 0) addFood(s, ["jackfruit", "chilli", "coconut", "lime"][Math.floor(random() * 4) % 4], random);
+        if (!addFood(s, "mango", random)) s.dead = "full";
+      }
+      if (MODES[s.mode].maze && s.eaten % LEVEL_FRUIT === 0) {
+        s.level++;
+        s.walls = fences(s.level, s.w, s.h, [...s.snake, ...s.food.map((q) => [q.x, q.y]), ...runway(s.snake, DIR[s.dir], 5)]);
+        s.score += 100; s.events.push({ type: "level", level: s.level });
       }
     }
-
-    if (available.length === 0) return null;
-    const index = Math.min(available.length - 1, Math.floor(roll() * available.length));
-    return clonePosition(available[index]);
+    return s;
   }
-
-  function createInitialState(options) {
-    const settings = options || {};
-    const gridSize = settings.gridSize || DEFAULT_GRID_SIZE;
-    const snake = settings.snake ? clonePositions(settings.snake) : createInitialSnake(gridSize);
-    const direction = normalizeDirection(settings.direction) || DIRECTIONS.right;
-    const hasFood = Object.prototype.hasOwnProperty.call(settings, "food");
-    let food = null;
-
-    if (hasFood) {
-      food = settings.food ? clonePosition(settings.food) : null;
-    } else {
-      food = spawnFood(snake, gridSize, settings.random);
+  function delay(s) {
+    const base = Math.max(74, 158 - s.eaten * 1.9);
+    return base * (s.effect ? (s.effect.kind === "hot" ? 0.72 : 1.45) : 1);
+  }
+  /* Shortest safe way to the nearest fruit, used by the snake on the start screen. */
+  function steer(s) {
+    const id = (x, y) => y * s.w + x, seen = new Map(), start = s.snake[0], q = [[start[0], start[1], null]];
+    const solid = new Set([...s.walls, ...s.snake.slice(0, -1)].map((p) => id(p[0], p[1])));
+    seen.set(id(start[0], start[1]), 1);
+    let any = null;
+    while (q.length) {
+      const [x, y, first] = q.shift();
+      if (first && s.food.some((f) => f.x === x && f.y === y)) return first;
+      for (const name of [s.dir, "up", "left", "down", "right"]) {
+        let a = x + DIR[name][0], b = y + DIR[name][1];
+        if (s.wrap) { a = (a + s.w) % s.w; b = (b + s.h) % s.h; }
+        if (a < 0 || b < 0 || a >= s.w || b >= s.h || solid.has(id(a, b)) || seen.has(id(a, b))) continue;
+        seen.set(id(a, b), 1); any = first || name; q.push([a, b, first || name]);
+      }
     }
-
-    return {
-      gridSize,
-      snake,
-      direction,
-      nextDirection: direction,
-      food,
-      score: settings.score || 0,
-      status: settings.status || "ready",
-    };
+    return any || s.dir;
   }
-
-  function queueDirection(state, direction) {
-    const requested = normalizeDirection(direction);
-    if (!requested || state.status === "game-over") return state;
-    if (isOpposite(requested, state.direction)) return state;
-    return { ...state, nextDirection: requested };
-  }
-
-  function stepGame(state, random) {
-    if (state.status !== "running") return state;
-
-    const direction = state.nextDirection || state.direction;
-    const nextHead = getNextHead(state.snake, direction);
-
-    if (isOutOfBounds(nextHead, state.gridSize)) {
-      return { ...state, direction, nextDirection: direction, status: "game-over" };
-    }
-
-    const eating = state.food && positionsMatch(nextHead, state.food);
-    const bodyToCheck = eating ? state.snake : state.snake.slice(0, -1);
-
-    if (isCollision(nextHead, bodyToCheck)) {
-      return { ...state, direction, nextDirection: direction, status: "game-over" };
-    }
-
-    const nextBody = eating ? state.snake : state.snake.slice(0, -1);
-    const snake = [nextHead, ...nextBody];
-    const food = eating ? spawnFood(snake, state.gridSize, random) : state.food;
-
-    return {
-      ...state,
-      snake,
-      food,
-      score: eating ? state.score + 1 : state.score,
-      direction,
-      nextDirection: direction,
-      status: food === null ? "game-over" : "running",
-    };
-  }
-
-  return {
-    DEFAULT_GRID_SIZE,
-    DIRECTIONS,
-    createInitialState,
-    createSeededRandom,
-    getNextHead,
-    isCollision,
-    isOutOfBounds,
-    positionKey,
-    positionsMatch,
-    queueDirection,
-    spawnFood,
-    stepGame,
-  };
+  return { DIR, FRUIT, MODES, create, turn, step, delay, steer, fences };
 });
